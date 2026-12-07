@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HealthRisk Reporter</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f6f8fa;--card:#fff;--text:#1f2933;--muted:#6b7785;--accent:#0b7285;--border:#dde3ea}
+@media(prefers-color-scheme:dark){:root{--bg:#12181f;--card:#1b232c;--text:#e6ebf0;--muted:#98a4b0;--accent:#3bc9db;--border:#2c3742}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:20px 28px;border-bottom:1px solid var(--border)}h1{margin:0;font-size:22px}header p{margin:4px 0 0;color:var(--muted)}
+main{max-width:1100px;margin:0 auto;padding:20px;display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px}.wide{grid-column:1/-1}
+h2{margin:0 0 12px;font-size:16px}.kpis{display:flex;gap:12px;flex-wrap:wrap}.kpi{flex:1;min-width:120px}.kpi b{display:block;font-size:24px;color:var(--accent)}.kpi span{color:var(--muted);font-size:13px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}label{font-size:12px;color:var(--muted)}input{width:100%;padding:6px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text)}
+button{margin-top:10px;padding:9px 16px;border:0;border-radius:6px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+#result{margin-top:12px;font-size:18px;font-weight:600}pre{white-space:pre-wrap;font-family:inherit;margin:0}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:6px;border-bottom:1px solid var(--border)}
+.warning{color:#e67700}.critical{color:#e03131}
+</style></head><body>
+<header><h1>HealthRisk Reporter</h1><p>30-day hospital readmission risk: PyTorch model, SQL analytics, AI-written reports</p></header>
+<main>
+<div class="card wide"><h2>Model performance</h2><div class="kpis" id="kpis">Loading...</div></div>
+<div class="card"><h2>Readmission rate by age (%)</h2><canvas id="c1"></canvas></div>
+<div class="card"><h2>Readmission rate by prior inpatient visits (%)</h2><canvas id="c2"></canvas></div>
+<div class="card"><h2>Predict patient risk</h2><form id="form"></form><button onclick="predict()">Predict</button><div id="result"></div></div>
+<div class="card"><h2>Data health check</h2><div id="health">Loading...</div></div>
+<div class="card wide"><h2>AI weekly report</h2><button onclick="makeReport()">Generate report</button><p id="src" style="color:var(--muted);font-size:13px"></p><pre id="report"></pre></div>
+</main>
+<script>
+const FIELDS={age:65,time_in_hospital:4,num_lab_procedures:43,num_procedures:1,num_medications:16,number_outpatient:0,number_emergency:0,number_inpatient:0,number_diagnoses:7,gender_male:0,med_changed:0,on_diabetes_med:1};
+const form=document.getElementById('form');
+for(const[k,v]of Object.entries(FIELDS))form.insertAdjacentHTML('beforeend',`<div><label>${k.replace(/_/g,' ')}</label><input name="${k}" type="number" value="${v}"></div>`);
+form.addEventListener('submit',e=>e.preventDefault());
+const get=u=>fetch(u).then(r=>r.ok?r.json():r.json().then(e=>Promise.reject(e.detail)));
+const bar=(id,d)=>new Chart(document.getElementById(id),{type:'bar',data:{labels:d.map(x=>x.label),datasets:[{data:d.map(x=>x.rate),backgroundColor:'#3bc9db'}]},options:{plugins:{legend:{display:false}}}});
+async function init(){
+ try{const m=await get('/api/metrics');
+  document.getElementById('kpis').innerHTML=[['PyTorch AUC',m.pytorch_auc.toFixed(3)],['Logistic Reg AUC',m.logreg_auc.toFixed(3)],['Recall',m.pytorch_recall.toFixed(3)],['Encounters',m.n_rows.toLocaleString()],['Base rate',(m.base_rate*100).toFixed(1)+'%']].map(([a,b])=>`<div class="kpi"><b>${b}</b><span>${a}</span></div>`).join('');
+  const s=await get('/api/stats');bar('c1',s.by_age);bar('c2',s.by_prior_inpatient);
+  const h=await get('/api/health-check');
+  document.getElementById('health').innerHTML=`<p><b>${h.status}</b> (${h.rows.toLocaleString()} rows)</p>`+(h.issues.length?'<table><tr><th>Column</th><th>Check</th><th>Value</th></tr>'+h.issues.map(i=>`<tr class="${i.severity}"><td>${i.column}</td><td>${i.check}</td><td>${i.value}</td></tr>`).join('')+'</table>':'No issues found.');
+ }catch(e){document.getElementById('kpis').textContent='Error: '+e}
+}
+async function predict(){
+ const body={};new FormData(form).forEach((v,k)=>body[k]=parseFloat(v));
+ const r=await fetch('/api/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
+ document.getElementById('result').textContent=`Risk score ${r.risk_score} (${r.level})`;
+}
+async function makeReport(){
+ document.getElementById('report').textContent='Generating...';
+ try{const r=await fetch('/api/report',{method:'POST'}).then(r=>r.json());
+  document.getElementById('src').textContent='Source: '+r.source;document.getElementById('report').textContent=r.report;
+ }catch(e){document.getElementById('report').textContent='Error: '+e}
+}
+init();
+</script></body></html>
